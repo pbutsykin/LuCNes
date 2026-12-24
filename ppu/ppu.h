@@ -166,6 +166,7 @@ typedef struct _CNesPPU {
     } render;
 
     VideoBackend* video;
+    region_t videoBuffer;
     CNesConnector* con;
 } LuCNesPPU;
 

@@ -12,10 +12,9 @@ typedef struct _VideoBackend VideoBackend;
 
 typedef struct _VideoBackend {
     const char* const name;
-    bool (*const init)(VideoBackend* video);
+    bool (*const init)(VideoBackend* video, region_t* frame);
     void (*const free)(VideoBackend* video);
-    void (*const setPixel)(VideoBackend* video, uint8_t y, uint8_t x, uint8_t color);
-    void (*const frameFlush)(VideoBackend* video);
+    void (*const submitFrame)(VideoBackend* video, region_t* frame);
 } VideoBackend;
 
 extern VideoBackend* const rootVideoBackend;

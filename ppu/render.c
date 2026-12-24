@@ -219,16 +219,16 @@ static inline void IRegIncY(VRAMAddrReg* current)
     current->fineY = fineY & TILE_ROW_MASK;
 }
 
-static inline void DrawSpPixelColor(const LuCNesPPU* ppu, const uint8_t y, const uint8_t x,
+static inline void DrawSpPixelColor(const LuCNesPPU* ppu, uint8_t* pixels, const uint8_t y, const uint8_t x,
                                     const PixelSpDataSet* pixel)
 {
     PPUPalette* palette = LookupSpPalette(ppu, pixel->paletteIdx);
-    ppu->video->setPixel(ppu->video, y, x, palette->colors[pixel->colorIdx] & ppu->render.colorMask);
+    pixels[(y << VIDEO_FRAME_WIDTH_BITS) + x] = palette->colors[pixel->colorIdx] & ppu->render.colorMask;
 }
 
-static inline void DrawBackDropColor(const LuCNesPPU* ppu, const uint8_t y, const uint8_t x)
+static inline void DrawBackDropColor(const LuCNesPPU* ppu, uint8_t* pixels, const uint8_t y, const uint8_t x)
 {
-    ppu->video->setPixel(ppu->video, y, x, ppu->mmap.paletteTable->uniBgColor & ppu->render.colorMask);
+    pixels[(y << VIDEO_FRAME_WIDTH_BITS) + x] = ppu->mmap.paletteTable->uniBgColor & ppu->render.colorMask;
 }
 
 static inline PPUPalette GetBgTileData(const LuCNesPPU* ppu, VRAMAddrReg cur, uint8_t* high, uint8_t* low)
@@ -247,13 +247,13 @@ static inline PPUPalette GetBgTileData(const LuCNesPPU* ppu, VRAMAddrReg cur, ui
     return palette;
 }
 
-static inline void PpuRenderBackDropTile(const LuCNesPPU* ppu, uint8_t y, uint8_t x)
+static inline void PpuRenderBackDropTile(const LuCNesPPU* ppu, uint8_t* restrict pixels, uint8_t y, uint8_t x)
 {
     for (uint8_t offs = 0; offs < PPU_TILE_COLUMN_NUM; offs++, x++)
-        DrawBackDropColor(ppu, y, x);
+        DrawBackDropColor(ppu, pixels, y, x);
 }
 
-static inline void PpuRenderBgTile(LuCNesPPU* ppu, uint8_t y, uint8_t x, bool spEnabled)
+static inline void PpuRenderBgTile(LuCNesPPU* ppu, uint8_t* pixels, uint8_t y, uint8_t x, bool spEnabled)
 {
     const uint8_t fineX = ppu->iRegs.fineX;
     const uint8_t crossAt = fineX ? PPU_TILE_COLUMN_NUM - fineX : PPU_TILE_COLUMN_NUM;
@@ -262,7 +262,7 @@ static inline void PpuRenderBgTile(LuCNesPPU* ppu, uint8_t y, uint8_t x, bool sp
 
     /* Empty tile */
     if (likely(!(high | low) && !spEnabled && crossAt == PPU_TILE_COLUMN_NUM)) {
-        PpuRenderBackDropTile(ppu, y, x);
+        PpuRenderBackDropTile(ppu, pixels, y, x);
         return;
     }
 
@@ -282,23 +282,23 @@ static inline void PpuRenderBgTile(LuCNesPPU* ppu, uint8_t y, uint8_t x, bool sp
                     SpriteZeroHitUpdate(ppu, x);
 
                 if (!bgColorIdx || spPixel.fgFlag) {
-                    DrawSpPixelColor(ppu, y, x, &spPixel);
+                    DrawSpPixelColor(ppu, pixels, y, x, &spPixel);
                     continue;
                 }
             }
         }
-        ppu->video->setPixel(ppu->video, y, x, bgPal.colors[bgColorIdx] & ppu->render.colorMask);
+        pixels[(y << VIDEO_FRAME_WIDTH_BITS) + x] = bgPal.colors[bgColorIdx] & ppu->render.colorMask;
     }
 }
 
-static inline void PpuRenderSpTile(const LuCNesPPU* ppu, uint8_t y, uint8_t x)
+static inline void PpuRenderSpTile(const LuCNesPPU* ppu, uint8_t* pixels, uint8_t y, uint8_t x)
 {
     for (uint8_t offs = 0; offs < PPU_TILE_COLUMN_NUM; offs++, x++) {
         const PixelSpDataSet spPixel = { .byte = ppu->render.lineSprites[x] };
         if (unlikely(spPixel.byte))
-            DrawSpPixelColor(ppu, y, x, &spPixel);
+            DrawSpPixelColor(ppu, pixels, y, x, &spPixel);
         else
-            DrawBackDropColor(ppu, y, x);
+            DrawBackDropColor(ppu, pixels, y, x);
     }
 }
 
@@ -314,6 +314,7 @@ static void PpuRenderTiles(LuCNesPPU* ppu, uint8_t y, uint8_t endTileX)
     const PPUReg* reg = ppu->reg;
     const bool bgMask = reg->mask & PPU_BACKGROUND_ENABLE_MASK,
                spMask = reg->mask & PPU_SPRITE_ENABLE_MASK;
+    uint8_t* restrict pixels = ppu->videoBuffer.data;
 
     for (uint16_t* lastTileX = &ppu->render.lastTileX; *lastTileX < endTileX; (*lastTileX)++) {
         uint8_t x = *lastTileX << PPU_TILE_COLUMN_BIT;
@@ -324,11 +325,11 @@ static void PpuRenderTiles(LuCNesPPU* ppu, uint8_t y, uint8_t endTileX)
             spEnabled = HasSpriteTileData(ppu, x);
 
         if (likely(bgEnabled))
-            PpuRenderBgTile(ppu, y, x, spEnabled);
+            PpuRenderBgTile(ppu, pixels, y, x, spEnabled);
         else if (spEnabled)
-            PpuRenderSpTile(ppu, y, x);
+            PpuRenderSpTile(ppu, pixels, y, x);
         else
-            PpuRenderBackDropTile(ppu, y, x);
+            PpuRenderBackDropTile(ppu, pixels, y, x);
 
         IRegIncX(&ppu->iRegs.cur);
     }
@@ -429,14 +430,14 @@ static inline bool IsSpriteZeroHit(const LuCNesPPU* ppu, uint16_t end)
     return ppu->render.sp0.hit && x >= ppu->render.lastDot && x < end;
 }
 
-static void VisibleScanLineNoRender(LuCNesPPU* ppu, uint16_t endX)
+static void VisibleScanLineNoRender(LuCNesPPU* ppu, uint8_t* restrict pixels, uint16_t endX)
 {
     // assert vadrr > $3F00 && vaddr < $3FFF
     /* https://wiki.nesdev.com/w/index.php/PPU_palettes#The_background_palette_hack
      * XXX: implement background palette hack
      */
     for (uint16_t x = ppu->render.lastDot; x < endX; x++)
-        DrawBackDropColor(ppu, ppu->scanLine, x);
+        DrawBackDropColor(ppu, pixels, ppu->scanLine, x);
 }
 
 static inline void ResetOAMAddr(PPUReg* reg)
@@ -473,7 +474,7 @@ void PpuVisibleLineRender(LuCNesPPU* ppu)
 
                     PpuRenderTiles(ppu, ppu->scanLine, MIN(endTileX + 2, PPU_LINE_TILES));
                 } else
-                    VisibleScanLineNoRender(ppu, nextCycleStage);
+                    VisibleScanLineNoRender(ppu, ppu->videoBuffer.data, nextCycleStage);
 
                 if (IsSpriteZeroHit(ppu, nextCycleStage)) {
                     LogPrintDbg("SpriteZeroHit set: %d\n", ppu->render.lastDot);

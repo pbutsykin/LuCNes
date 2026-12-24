@@ -17,7 +17,7 @@ typedef struct _Sdl2VideoBackend {
     uint16_t vbuf[VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT];
 } Sdl2VideoBackend;
 
-static void Sdl2SetPixel(VideoBackend* base, const uint8_t y, const uint8_t x, const uint8_t color)
+static void Sdl2SubmitFrame(VideoBackend* base, region_t* frame)
 {
     Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
     static const uint16_t RGB565Map[64] = {
@@ -30,24 +30,17 @@ static void Sdl2SetPixel(VideoBackend* base, const uint8_t y, const uint8_t x, c
         0xFFFF, 0xA7FF, 0xB77F, 0xDD5D, 0xFD5F, 0xFD56, 0xFE96, 0xFF74,
         0xFFB3, 0xD752, 0xA775, 0xA79B, 0x9FFF, 0xDEFB, 0x1082, 0x1082,
     };
-    const uint32_t idx = (uint32_t)(y << VIDEO_FRAME_WIDTH_BITS) + x;
-
-    LogPrintAssert(idx < (VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT),
-                   "Access to video buffer out of bounds. idx: %u, y: %u, x: %u, vbuf size: %u\n",
-                   idx, y, x, (VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT));
-
-    LogPrintAssert(color < sizeof(RGB565Map)/sizeof(RGB565Map[0]), "Invalid color index for RGB565Map\n");
-
-    video->vbuf[idx] = RGB565Map[color];
-}
-
-static void Sdl2FrameFlush(VideoBackend* base)
-{
-    Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
     SDL_Event event;
     if (SDL_WaitEventTimeout(&event, 0) && event.type == SDL_QUIT) {
         LogPrintDbg("Exit due to SDL_QUIT event\n");
         exit(0);
+    }
+
+    const uint8_t* pixels = frame->data;
+    for (size_t i = VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT; i-- > 0;) {
+        uint8_t color = pixels[i];
+        LogPrintAssert(color < sizeof(RGB565Map)/sizeof(RGB565Map[0]), "Invalid color index for RGB565Map\n");
+        video->vbuf[i] = RGB565Map[color];
     }
 
     SDL_UpdateTexture(video->texture, NULL, video->vbuf, sizeof(video->vbuf[0]) * VIDEO_FRAME_WIDTH);
@@ -55,7 +48,7 @@ static void Sdl2FrameFlush(VideoBackend* base)
     SDL_RenderPresent(video->rend);
 }
 
-static bool Sdl2Init(VideoBackend* base)
+static bool Sdl2Init(VideoBackend* base, region_t* frame)
 {
     Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
 
@@ -91,6 +84,12 @@ static bool Sdl2Init(VideoBackend* base)
         LogPrintErr("Failed SDL_CreateTexture: %s\n", SDL_GetError());
         goto fail3;
     }
+
+    *frame = (region_t) {
+        .size = VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT,
+        .data = (uint8_t*)video->vbuf,
+    };
+
     return true;
 
 fail3:
@@ -113,8 +112,7 @@ static Sdl2VideoBackend sdl2VideoObj = {
         .name = "sdl2",
         .init = Sdl2Init,
         .free = Sdl2Free,
-        .setPixel = Sdl2SetPixel,
-        .frameFlush = Sdl2FrameFlush,
+        .submitFrame = Sdl2SubmitFrame,
     },
 };
 
