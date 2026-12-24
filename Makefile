@@ -46,6 +46,10 @@ ifeq ($(AUDIO_RL),1)
 	SRC_AUDIO += audio/rate_limiter.c
 endif
 
+ifeq ($(VT_SINGLE_CORE),1)
+	CFLAGS += -DVT_SINGLE_CORE=1
+endif
+
 SOURCES = $(SRC_UTILS) $(SRC_ROM) $(SRC_CPU) $(SRC_PPU) $(SRC_APU) $(SRC_CTL) $(SRC_MAP)
 
 SOURCES_MAIN = main.c $(SOURCES) $(SRC_VIDIO) $(SRC_AUDIO) $(SRC_INPUT)

@@ -4,15 +4,29 @@
 #define CNES_VIDEO
 #define VIDEO_VT
 
+#include <pthread.h>
 #include <signal.h>
 #include <utils/utils.h>
 
 #include "interface.h"
 #include "vtrenderlib/vtrenderlib.h"
 
+#define VBUF_SIZE (VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT)
+
+#ifndef VT_SINGLE_CORE
+#define VT_SINGLE_CORE 0
+#endif
+
 typedef struct _VideoBackend {
     struct vtr_canvas* vt;
     uint16_t width, height;
+    struct {
+        pthread_t thrd;
+        pthread_mutex_t lock;
+        pthread_cond_t ready;
+        uint8_t bufnum;
+        bool busy, stop;
+    } render;
     uint8_t vbuf[];
 } VideoBackend;
 
@@ -22,7 +36,7 @@ typedef struct _VideoBackend {
 
 void VideoSetPixel(VideoBackend* video, const uint8_t y, const uint8_t x, const uint8_t color)
 {
-    video->vbuf[(uint16_t)(y * video->width) + x] = color;
+    video->vbuf[video->render.bufnum * VBUF_SIZE + (uint16_t)(y * video->width) + x] = color;
 }
 
 static vtr_fgcolor_t dominant_color(const uint8_t* cell, uint8_t ndots)
@@ -44,7 +58,7 @@ static vtr_fgcolor_t dominant_color(const uint8_t* cell, uint8_t ndots)
     return VTR_COLOR256(dominant);
 }
 
-void VideoFrameFlush(VideoBackend* video)
+static void RenderFrame(VideoBackend* video, const uint8_t* vbuf)
 {
     static const uint8_t xterm256ColorMap[64] = {
         244,  25,  19,  54, 125, 160, 124,  88,
@@ -63,7 +77,7 @@ void VideoFrameFlush(VideoBackend* video)
 
             for (uint8_t dy = 0; dy < BRAILLE_CELL_HEIGHT && cy + dy < video->height; dy++) {
                 for (uint8_t dx = 0; dx < BRAILLE_CELL_WIDTH && cx + dx < video->width; dx++) {
-                    uint8_t colorIdx = video->vbuf[(cy + dy) * video->width + cx + dx];
+                    uint8_t colorIdx = vbuf[(cy + dy) * video->width + cx + dx];
 
                     LogPrintAssert(colorIdx < sizeof(xterm256ColorMap)/sizeof(xterm256ColorMap[0]),
                                    "Invalid color index for xterm256ColorMap\n");
@@ -89,6 +103,45 @@ void VideoFrameFlush(VideoBackend* video)
     vtr_swap_buffers(video->vt);
 }
 
+static void* RenderThread(void* arg)
+{
+    VideoBackend* video = arg;
+
+    pthread_mutex_lock(&video->render.lock);
+    while (!video->render.stop) {
+        if (!video->render.busy) {
+            pthread_cond_wait(&video->render.ready, &video->render.lock);
+            continue;
+        }
+        uint8_t idx = video->render.bufnum ^ 1;
+        pthread_mutex_unlock(&video->render.lock);
+
+        RenderFrame(video, video->vbuf + idx * VBUF_SIZE);
+
+        pthread_mutex_lock(&video->render.lock);
+        video->render.busy = false;
+    }
+    pthread_mutex_unlock(&video->render.lock);
+
+    return NULL;
+}
+
+void VideoFrameFlush(VideoBackend* video)
+{
+    if (video->render.stop) {
+        RenderFrame(video, video->vbuf);
+        return;
+    }
+
+    pthread_mutex_lock(&video->render.lock);
+    if (!video->render.busy) {
+        video->render.bufnum ^= 1;
+        video->render.busy = true;
+        pthread_cond_signal(&video->render.ready);
+    }
+    pthread_mutex_unlock(&video->render.lock);
+}
+
 static VideoBackend* g_video;
 
 static void handle_signal(int signo)
@@ -103,9 +156,8 @@ static void handle_signal(int signo)
 
 VideoBackend* VideoInit(void)
 {
-    VideoBackend* video = MemAlloc(sizeof(VideoBackend) +
-                                sizeof(video->vbuf[0]) * VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT);
-    memset(video->vbuf, 63, VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT); /* fill video->vbuf with black color idx */
+    VideoBackend* video = MemAlloc(sizeof(VideoBackend) + sizeof(video->vbuf[0]) * VBUF_SIZE * 2);
+    memset(video->vbuf, 63, VBUF_SIZE * 2); /* fill both halves with black color idx */
 
     video->vt = vtr_canvas_create(STDOUT_FILENO);
     if (!video->vt) {
@@ -123,6 +175,19 @@ VideoBackend* VideoInit(void)
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
 
+    video->render.bufnum = 0;
+    video->render.busy = false;
+    if (sysconf(_SC_NPROCESSORS_ONLN) > 1 && !VT_SINGLE_CORE) {
+        pthread_mutex_init(&video->render.lock, NULL);
+        pthread_cond_init(&video->render.ready, NULL);
+        if (pthread_create(&video->render.thrd, NULL, RenderThread, video)) {
+            LogPrintErr("render thread create failed\n");
+            goto fail1;
+        }
+        video->render.stop = false;
+    } else
+        video->render.stop = true;
+
     return video;
 
 fail1:
@@ -136,6 +201,14 @@ void VideoFree(VideoBackend* video)
 {
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
+
+    if (!video->render.stop) {
+        pthread_mutex_lock(&video->render.lock);
+        video->render.stop = true;
+        pthread_cond_signal(&video->render.ready);
+        pthread_mutex_unlock(&video->render.lock);
+        pthread_join(video->render.thrd, NULL);
+    }
 
     if (video->vt) {
         vtr_close(video->vt);
