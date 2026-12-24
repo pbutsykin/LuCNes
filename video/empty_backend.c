@@ -8,11 +8,21 @@
 
 #include "interface.h"
 
-void VideoSetPixel(VideoBackend* video __maybe_unused, const uint8_t y __maybe_unused,
+static void EmptySetPixel(VideoBackend* video __maybe_unused, const uint8_t y __maybe_unused,
                    const uint8_t x __maybe_unused, uint8_t color __maybe_unused) {}
-void VideoFrameFlush(VideoBackend* video __maybe_unused) {}
-VideoBackend* VideoInit(void)
+static void EmptyFrameFlush(VideoBackend* video __maybe_unused) {}
+static bool EmptyInit(VideoBackend* video __maybe_unused)
 {
-    return (VideoBackend*)-1;
+    return true;
 }
-void VideoFree(VideoBackend* video __maybe_unused) {}
+static void EmptyFree(VideoBackend* video __maybe_unused) {}
+
+static VideoBackend videoEmpty = {
+    .name = "empty",
+    .init = EmptyInit,
+    .free = EmptyFree,
+    .setPixel = EmptySetPixel,
+    .frameFlush = EmptyFrameFlush,
+};
+
+VideoBackend* const rootVideoBackend = &videoEmpty;

@@ -81,7 +81,7 @@ void PpuTicksExecute(LuCNesPPU* ppu, const uint32_t cpuCycles)
             case PPU_POST_RENDER_LINE:
                 /* IDLE line. So, let's show frame during this line */
                 if (!ppu->render.lastDot)
-                    VideoFrameFlush(ppu->video);
+                    ppu->video->frameFlush(ppu->video);
 
                 ppu->render.lastDot = ppu->dot;
                 break;
@@ -599,11 +599,12 @@ LuCNesPPU* PpuInit(LuCNesCPU* cpu, RomDesc* rdesc, MapperObj* mapper, void* con,
         .scanLine = PPU_PRE_RENDER_LINE - 1,
     };
 
-    ppu->video = VideoInit();
-    if (!ppu->video) {
+    ppu->video = rootVideoBackend;
+    if (!ppu->video || !ppu->video->init(ppu->video)) {
         LogPrintErr("Can not initialize video subsystem.\n");
         goto fail1;
     }
+
 
     PpuMMapInit(rdesc, mapper, &ppu->mmap, &ppu->mtab);
     ppu->con = con;
@@ -619,7 +620,8 @@ fail1:
 
 void PpuFree(LuCNesPPU* ppu)
 {
-    VideoFree(ppu->video);
+    ppu->video->free(ppu->video);
+
     if (ppu->mmap.chrRAM)
         MemFree(ppu->mmap.chrRAM);
     else

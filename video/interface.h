@@ -10,12 +10,14 @@ typedef struct _VideoBackend VideoBackend;
 #define VIDEO_FRAME_WIDTH (1 << VIDEO_FRAME_WIDTH_BITS)
 #define VIDEO_FRAME_HEIGHT 240
 
-VideoBackend* VideoInit(void);
+typedef struct _VideoBackend {
+    const char* const name;
+    bool (*const init)(VideoBackend* video);
+    void (*const free)(VideoBackend* video);
+    void (*const setPixel)(VideoBackend* video, uint8_t y, uint8_t x, uint8_t color);
+    void (*const frameFlush)(VideoBackend* video);
+} VideoBackend;
 
-void VideoFree(VideoBackend* video);
-
-void VideoFrameFlush(VideoBackend* video);
-
-void VideoSetPixel(VideoBackend* video, const uint8_t y, const uint8_t x, const uint8_t color);
+extern VideoBackend* const rootVideoBackend;
 
 #endif /* __CNES_VIDEO_INTERFACE_ */

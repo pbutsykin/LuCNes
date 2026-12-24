@@ -17,7 +17,8 @@
 #define VT_SINGLE_CORE 0
 #endif
 
-typedef struct _VideoBackend {
+typedef struct _VtVideoBackend {
+    VideoBackend base;
     struct vtr_canvas* vt;
     uint16_t width, height;
     struct {
@@ -27,15 +28,16 @@ typedef struct _VideoBackend {
         uint8_t bufnum;
         bool busy, stop;
     } render;
-    uint8_t vbuf[];
-} VideoBackend;
+    uint8_t vbuf[VBUF_SIZE * 2];
+} VtVideoBackend;
 
 #define BRAILLE_CELL_HEIGHT 4
 #define BRAILLE_CELL_WIDTH  2
 #define BRAILLE_CELL_SIZE   (BRAILLE_CELL_HEIGHT * BRAILLE_CELL_WIDTH)
 
-void VideoSetPixel(VideoBackend* video, const uint8_t y, const uint8_t x, const uint8_t color)
+static void VtSetPixel(VideoBackend* base, const uint8_t y, const uint8_t x, const uint8_t color)
 {
+    VtVideoBackend* video = CONTAINER_OF(base, VtVideoBackend, base);
     video->vbuf[video->render.bufnum * VBUF_SIZE + (uint16_t)(y * video->width) + x] = color;
 }
 
@@ -58,7 +60,7 @@ static vtr_fgcolor_t dominant_color(const uint8_t* cell, uint8_t ndots)
     return VTR_COLOR256(dominant);
 }
 
-static void RenderFrame(VideoBackend* video, const uint8_t* vbuf)
+static void RenderFrame(VtVideoBackend* video, const uint8_t* vbuf)
 {
     static const uint8_t xterm256ColorMap[64] = {
         244,  25,  19,  54, 125, 160, 124,  88,
@@ -105,7 +107,7 @@ static void RenderFrame(VideoBackend* video, const uint8_t* vbuf)
 
 static void* RenderThread(void* arg)
 {
-    VideoBackend* video = arg;
+    VtVideoBackend* video = arg;
 
     pthread_mutex_lock(&video->render.lock);
     while (!video->render.stop) {
@@ -126,8 +128,10 @@ static void* RenderThread(void* arg)
     return NULL;
 }
 
-void VideoFrameFlush(VideoBackend* video)
+static void VtFrameFlush(VideoBackend* base)
 {
+    VtVideoBackend* video = CONTAINER_OF(base, VtVideoBackend, base);
+
     if (video->render.stop) {
         RenderFrame(video, video->vbuf);
         return;
@@ -142,11 +146,11 @@ void VideoFrameFlush(VideoBackend* video)
     pthread_mutex_unlock(&video->render.lock);
 }
 
-static VideoBackend* g_video;
+static VtVideoBackend* g_video;
 
 static void handle_signal(int signo)
 {
-    if (g_video->vt) {
+    if (g_video && g_video->vt) {
         vtr_close(g_video->vt);
         g_video->vt = NULL;
     }
@@ -154,11 +158,11 @@ static void handle_signal(int signo)
     raise(signo);
 }
 
-VideoBackend* VideoInit(void)
+static bool VtInit(VideoBackend* base)
 {
-    VideoBackend* video = MemAlloc(sizeof(VideoBackend) + sizeof(video->vbuf[0]) * VBUF_SIZE * 2);
-    memset(video->vbuf, 63, VBUF_SIZE * 2); /* fill both halves with black color idx */
+    VtVideoBackend* video = CONTAINER_OF(base, VtVideoBackend, base);
 
+    memset(video->vbuf, 63, sizeof(video->vbuf)); /* fill both halves with black color idx */
     video->vt = vtr_canvas_create(STDOUT_FILENO);
     if (!video->vt) {
         LogPrintErr("vtr_canvas_create failed\n");
@@ -180,25 +184,27 @@ VideoBackend* VideoInit(void)
     if (sysconf(_SC_NPROCESSORS_ONLN) > 1 && !VT_SINGLE_CORE) {
         pthread_mutex_init(&video->render.lock, NULL);
         pthread_cond_init(&video->render.ready, NULL);
+        video->render.stop = false;
         if (pthread_create(&video->render.thrd, NULL, RenderThread, video)) {
             LogPrintErr("render thread create failed\n");
             goto fail1;
         }
-        video->render.stop = false;
     } else
         video->render.stop = true;
 
-    return video;
+    return true;
 
 fail1:
     vtr_close(video->vt);
 fail0:
-    MemFree(video);
-    return NULL;
+    g_video = NULL;
+    return false;
 }
 
-void VideoFree(VideoBackend* video)
+static void VtFree(VideoBackend* base)
 {
+    VtVideoBackend* video = CONTAINER_OF(base, VtVideoBackend, base);
+
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
 
@@ -214,5 +220,17 @@ void VideoFree(VideoBackend* video)
         vtr_close(video->vt);
         video->vt = NULL;
     }
-    MemFree(video);
+    g_video = NULL;
 }
+
+static VtVideoBackend vtVideoObj = {
+    .base = {
+        .name = "vt",
+        .init = VtInit,
+        .free = VtFree,
+        .setPixel = VtSetPixel,
+        .frameFlush = VtFrameFlush,
+    },
+};
+
+VideoBackend* const rootVideoBackend = &vtVideoObj.base;

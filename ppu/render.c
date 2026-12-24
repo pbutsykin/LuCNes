@@ -223,12 +223,12 @@ static inline void DrawSpPixelColor(const LuCNesPPU* ppu, const uint8_t y, const
                                     const PixelSpDataSet* pixel)
 {
     PPUPalette* palette = LookupSpPalette(ppu, pixel->paletteIdx);
-    VideoSetPixel(ppu->video, y, x, palette->colors[pixel->colorIdx] & ppu->render.colorMask);
+    ppu->video->setPixel(ppu->video, y, x, palette->colors[pixel->colorIdx] & ppu->render.colorMask);
 }
 
 static inline void DrawBackDropColor(const LuCNesPPU* ppu, const uint8_t y, const uint8_t x)
 {
-    VideoSetPixel(ppu->video, y, x, ppu->mmap.paletteTable->uniBgColor & ppu->render.colorMask);
+    ppu->video->setPixel(ppu->video, y, x, ppu->mmap.paletteTable->uniBgColor & ppu->render.colorMask);
 }
 
 static inline PPUPalette GetBgTileData(const LuCNesPPU* ppu, VRAMAddrReg cur, uint8_t* high, uint8_t* low)
@@ -287,7 +287,7 @@ static inline void PpuRenderBgTile(LuCNesPPU* ppu, uint8_t y, uint8_t x, bool sp
                 }
             }
         }
-        VideoSetPixel(ppu->video, y, x, bgPal.colors[bgColorIdx] & ppu->render.colorMask);
+        ppu->video->setPixel(ppu->video, y, x, bgPal.colors[bgColorIdx] & ppu->render.colorMask);
     }
 }
 

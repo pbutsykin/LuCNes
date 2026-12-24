@@ -9,15 +9,17 @@
 
 #include "interface.h"
 
-typedef struct _VideoBackend {
+typedef struct _Sdl2VideoBackend {
+    VideoBackend base;
     SDL_Window* wind;
     SDL_Renderer* rend;
     SDL_Texture* texture;
-    uint16_t vbuf[];
-} VideoBackend;
+    uint16_t vbuf[VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT];
+} Sdl2VideoBackend;
 
-void VideoSetPixel(VideoBackend* video, const uint8_t y, const uint8_t x, const uint8_t color)
+static void Sdl2SetPixel(VideoBackend* base, const uint8_t y, const uint8_t x, const uint8_t color)
 {
+    Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
     static const uint16_t RGB565Map[64] = {
         0x8410, 0x01F4, 0x0096, 0x4012, 0xA00B, 0xC005, 0xB820, 0x88A0,
         0x5960, 0x1220, 0x0240, 0x0225, 0x020C, 0x0000, 0x0020, 0x0020,
@@ -39,8 +41,9 @@ void VideoSetPixel(VideoBackend* video, const uint8_t y, const uint8_t x, const 
     video->vbuf[idx] = RGB565Map[color];
 }
 
-void VideoFrameFlush(VideoBackend* video)
+static void Sdl2FrameFlush(VideoBackend* base)
 {
+    Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
     SDL_Event event;
     if (SDL_WaitEventTimeout(&event, 0) && event.type == SDL_QUIT) {
         LogPrintDbg("Exit due to SDL_QUIT event\n");
@@ -52,17 +55,17 @@ void VideoFrameFlush(VideoBackend* video)
     SDL_RenderPresent(video->rend);
 }
 
-VideoBackend* VideoInit(void)
+static bool Sdl2Init(VideoBackend* base)
 {
-    VideoBackend* video = MemAlloc(sizeof(VideoBackend) +
-                                   (sizeof(video->vbuf[0]) * VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT));
+    Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
+
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
     if (SDL_Init(SDL_INIT_EVERYTHING) < 0) {
 
         SDL_SetHint(SDL_HINT_VIDEODRIVER, "");
         if (SDL_Init(SDL_INIT_EVERYTHING) < 0) {
             LogPrintErr("SDL_Init failed: %s\n", SDL_GetError());
-            goto fail1;
+            return false;
         }
         LogPrintWrn("X11 isn't available, using %s.\n", SDL_GetCurrentVideoDriver());
     }
@@ -72,7 +75,7 @@ VideoBackend* VideoInit(void)
                                    SDL_WINDOWPOS_CENTERED, 640 + 240, 480 + 240, SDL_WINDOW_RESIZABLE);
     if (!video->wind) {
         LogPrintErr("Failed SDL_CreateWindow: %s\n", SDL_GetError());
-        goto fail1;
+        return false;
     }
     SDL_RaiseWindow(video->wind);
 
@@ -88,22 +91,31 @@ VideoBackend* VideoInit(void)
         LogPrintErr("Failed SDL_CreateTexture: %s\n", SDL_GetError());
         goto fail3;
     }
-
-    return video;
+    return true;
 
 fail3:
     SDL_DestroyRenderer(video->rend);
 fail2:
     SDL_DestroyWindow(video->wind);
-fail1:
-    MemFree(video);
-    return NULL;
+    return false;
 }
 
-void VideoFree(VideoBackend* video)
+static void Sdl2Free(VideoBackend* base)
 {
+    Sdl2VideoBackend* video = CONTAINER_OF(base, Sdl2VideoBackend, base);
     SDL_DestroyTexture(video->texture);
     SDL_DestroyRenderer(video->rend);
     SDL_DestroyWindow(video->wind);
-    MemFree(video);
 }
+
+static Sdl2VideoBackend sdl2VideoObj = {
+    .base = {
+        .name = "sdl2",
+        .init = Sdl2Init,
+        .free = Sdl2Free,
+        .setPixel = Sdl2SetPixel,
+        .frameFlush = Sdl2FrameFlush,
+    },
+};
+
+VideoBackend* const rootVideoBackend = &sdl2VideoObj.base;
