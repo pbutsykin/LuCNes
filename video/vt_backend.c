@@ -175,12 +175,14 @@ static bool VtInit(VideoBackend* base, region_t* frame)
 
     video->render.busy = false;
     if (sysconf(_SC_NPROCESSORS_ONLN) > 1 && !VT_SINGLE_CORE) {
-        pthread_mutex_init(&video->render.lock, NULL);
-        pthread_cond_init(&video->render.ready, NULL);
+        if (pthread_mutex_init(&video->render.lock, NULL))
+            goto fail1;
+        if (pthread_cond_init(&video->render.ready, NULL))
+            goto fail2;
         video->render.stop = false;
         if (pthread_create(&video->render.thrd, NULL, RenderThread, video)) {
             LogPrintErr("render thread create failed\n");
-            goto fail1;
+            goto fail3;
         }
     } else
         video->render.stop = true;
@@ -192,8 +194,13 @@ static bool VtInit(VideoBackend* base, region_t* frame)
 
     return true;
 
+fail3:
+    pthread_cond_destroy(&video->render.ready);
+fail2:
+    pthread_mutex_destroy(&video->render.lock);
 fail1:
     vtr_close(video->vt);
+    video->vt = NULL;
 fail0:
     g_video = NULL;
     return false;
@@ -212,6 +219,8 @@ static void VtFree(VideoBackend* base)
         pthread_cond_signal(&video->render.ready);
         pthread_mutex_unlock(&video->render.lock);
         pthread_join(video->render.thrd, NULL);
+        pthread_cond_destroy(&video->render.ready);
+        pthread_mutex_destroy(&video->render.lock);
     }
 
     if (video->vt) {
