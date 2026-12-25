@@ -2,6 +2,7 @@
 
 CC ?= gcc
 BUILD ?= release
+SIMD ?= 1
 LUCNES_BIN = lucnes
 LUCNES_TEST_BIN = lucnes_test
 NPROC ?= $(shell getconf _NPROCESSORS_ONLN)
@@ -10,7 +11,7 @@ UNAME_S := $(shell uname -s)
 
 include Makefile.backend
 
-CFLAGS_COMMON = --std=c11 -Wall -Wextra -Werror
+CFLAGS_COMMON = --std=c11 -Wall -Wextra -Werror -DCNES_SIMD=$(SIMD)
 
 ifneq (,$(filter x86_64 i386,$(UNAME_M)))
 CFLAGS_COMMON += -mno-80387 -mno-sse

@@ -8,13 +8,14 @@
 #include <SDL2/SDL.h>
 
 #include "interface.h"
+#include "helpers.h"
 
 typedef struct _Sdl2VideoBackend {
     VideoBackend base;
     SDL_Window* wind;
     SDL_Renderer* rend;
     SDL_Texture* texture;
-    uint16_t vbuf[VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT];
+    _Alignas(64) uint16_t vbuf[VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT];
 } Sdl2VideoBackend;
 
 static void Sdl2SubmitFrame(VideoBackend* base, region_t* frame)
@@ -36,12 +37,7 @@ static void Sdl2SubmitFrame(VideoBackend* base, region_t* frame)
         exit(0);
     }
 
-    const uint8_t* pixels = frame->data;
-    for (size_t i = VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT; i-- > 0;) {
-        uint8_t color = pixels[i];
-        LogPrintAssert(color < sizeof(RGB565Map)/sizeof(RGB565Map[0]), "Invalid color index for RGB565Map\n");
-        video->vbuf[i] = RGB565Map[color];
-    }
+    FrameToRGB565(video->vbuf, frame->data, RGB565Map);
 
     SDL_UpdateTexture(video->texture, NULL, video->vbuf, sizeof(video->vbuf[0]) * VIDEO_FRAME_WIDTH);
     SDL_RenderCopy(video->rend, video->texture, NULL, NULL);
